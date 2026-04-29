@@ -56,6 +56,13 @@ LOCAL_MODELS: dict[str, dict] = {
         "num_ctx": 32768,
         "timeout": 600,
     },
+    "ollama-local": {
+        "base_url": "http://localhost:11434/v1",
+        "model_id": "gemma3:27b",
+        "reasoning_in_content": False,
+        "max_tokens": 1000,
+        "timeout": 120,
+    },
 }
 
 
@@ -77,6 +84,13 @@ class ModelClient:
             self.config = LOCAL_MODELS[model_name]
             self.backend = "openai_compat"
             self._setup_openai_client()
+        elif model_name.startswith("gpt-"):
+            self.config = {"base_url": "https://api.openai.com/v1",
+                           "model_id": model_name, "reasoning_in_content": False,
+                           "max_tokens": 2000, "timeout": 120,
+                           "use_max_completion_tokens": True}
+            self.backend = "openai_compat"
+            self._setup_openai_client()
         elif model_name.startswith("claude-"):
             self.config = {"model_id": model_name, "reasoning_in_content": False,
                            "max_tokens": 2000, "timeout": 120}
@@ -87,10 +101,11 @@ class ModelClient:
         self.model_name = model_name
 
     def _setup_openai_client(self):
+        import os
         from openai import OpenAI
         self._client = OpenAI(
             base_url=self.config["base_url"],
-            api_key="not-needed",
+            api_key=self.config.get("api_key") or os.environ.get("OPENAI_API_KEY", "not-needed"),
         )
 
     def _setup_anthropic_client(self):
@@ -135,13 +150,14 @@ class ModelClient:
         self, system: str, messages: list[dict], mt: int, temp: float, timeout: int,
     ) -> ModelResponse:
         full_messages = [{"role": "system", "content": system}] + messages
-        kwargs = dict(
-            model=self.config["model_id"],
-            messages=full_messages,
-            max_tokens=mt,
-            temperature=temp,
-            timeout=timeout,
-        )
+        token_kwarg = "max_completion_tokens" if self.config.get("use_max_completion_tokens") else "max_tokens"
+        kwargs = {
+            "model": self.config["model_id"],
+            "messages": full_messages,
+            token_kwarg: mt,
+            "temperature": temp,
+            "timeout": timeout,
+        }
         # Pass Ollama-specific options via extra_body
         extra_body = {}
         if self.config.get("reasoning_effort"):
